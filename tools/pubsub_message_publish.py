@@ -8,13 +8,13 @@ import datetime, time
 '''*****************************'''
 ''' Configuration Section Start '''
 '''*****************************'''
-topic_id =  "YOUR_PUBSUB_TOPIC"  # pubsub topic your cloud function is subscribed to Example: [Deployment Name]-topic
-project_id = "YOUR_GCP_PROJECT_ID"  # GCP project ID, example:  [PROJECT_ID]
-dry_run = False   # set to False to Backfill.  Setting to True will not pubish any messages to pubsub, but simply show what would have been published.
+topic_id = "YOUR_PUBSUB_TOPIC"  # pubsub topic your cloud function is subscribed to Example: [Deployment Name]-topic
+project_id = "YOUR_GCP_PROJECT_ID"  # GCP project ID, example: [PROJECT_ID]
+dry_run = True  # set to False to Backfill. Setting to True will not publish any messages to pubsub, but simply show what would have been published.
 # Desired dates to backfill, both start and end are inclusive
 backfill_range_start = datetime.datetime(2019, 1, 21)
 backfill_range_end = datetime.datetime(2021, 7, 28)  # datetime.datetime.today()
-datasets_to_backfill = ["YOUR_GA_VIEW_ID"]     #GA Views to backfill, "24973611"
+datasets_to_backfill = ["YOUR_GA_VIEW_ID"]  # GA Views to backfill, e.g. "123456789"
 '''*****************************'''
 '''  Configuration Section End  '''
 '''*****************************'''

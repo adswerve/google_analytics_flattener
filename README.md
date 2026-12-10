@@ -1,10 +1,12 @@
 # README #
+> **Deprecation Notice:** Universal Analytics (Google Analytics 360) has been sunset by Google, and Google Cloud Deployment Manager is deprecated. This repository is maintained for archival reference and processing historical Universal Analytics BigQuery exports.
+
 Google Analytics 360 Flattener.  A Google Cloud Platform (GCP) solution that unnests (flattens) Google Analytics Data stored in Bigquery.  
 The GCP resources for the solutions are installed via Deployment Manager.
 
 ## Local dependencies ##
 * Google Cloud Platform SDK.  Download and install from these instructions: https://cloud.google.com/sdk/docs/install
-* Python >= 3.7.  Download and install from https://python.org.
+* Python >= 3.12.  Download and install from https://python.org.
 * Web browser
 * git (**optional** for cloning this code repository)
 

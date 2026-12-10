@@ -1,21 +1,16 @@
 from google.cloud import bigquery
 from google.cloud import storage
-import tempfile
 import json
 import os
 
 class FlattenerDatasetConfigStorage(object):
     def __init__(self):
         self.bucket_name = os.environ["config_bucket_name"]
-    def upload_config(self,config):
+    def upload_config(self, config):
         storage_client = storage.Client()
         bucket = storage_client.bucket(self.bucket_name)
         blob = bucket.blob(os.environ["config_filename"])
-
-        filepath = os.path.join(tempfile.gettempdir(), "tmp.json")
-        with open(filepath, "w") as f:
-            f.write(json.dumps(config))
-        blob.upload_from_filename(filepath)
+        blob.upload_from_string(json.dumps(config), content_type="application/json")
 
 
 class FlattenerDatasetConfig(object):
