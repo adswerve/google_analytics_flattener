@@ -8,10 +8,15 @@ def GenerateConfig(ctx):
           'name': config.get_bucket_name(),
           'type': 'gcp-types/storage-v1:buckets',
           'properties': {
-                'predefinedAcl': 'projectPrivate',
                 'projection': 'full',
                 'location': 'US',
-                'storageClass': 'STANDARD'
+                'storageClass': 'STANDARD',
+                'iamConfiguration': {
+                    'uniformBucketLevelAccess': {
+                        'enabled': True
+                    },
+                    'publicAccessPrevention': 'enforced'
+                }
           }
           }]
       }

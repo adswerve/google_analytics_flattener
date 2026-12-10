@@ -11,8 +11,8 @@ from google.cloud import bigquery
 ''' Configuration Section Start '''
 '''*****************************'''
 my_project_id = 'YOUR_GCP_PROJECT_ID'
-my_dataset_id = '24973611'
-delete = True # False to just discover flat tables
+my_dataset_id = 'YOUR_GA_VIEW_ID'
+delete = False  # False to just discover flat tables; set to True to delete
 '''*****************************'''
 '''  Configuration Section End  '''
 '''*****************************'''

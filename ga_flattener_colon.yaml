@@ -45,7 +45,7 @@ resources:
     triggerType: pubsub
     location: us-east1
     timeout: 60s
-    runtime: python37
+    runtime: python312
     availableMemoryMb: 128
     entryPoint: flatten_ga_data
 - name: httpfunction
@@ -57,6 +57,6 @@ resources:
     triggerType: pubsub
     location: us-east1
     timeout: 60s
-    runtime: python37
+    runtime: python312
     availableMemoryMb: 128
     entryPoint: build_ga_flattener_config

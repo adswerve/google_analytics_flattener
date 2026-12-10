@@ -4,28 +4,100 @@ from google.cloud import bigquery
 from google.cloud import storage
 import re
 import os
-import tempfile
+
+
+_GCP_PROJECT_RE = re.compile(
+    r'^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,61}[A-Za-z0-9])?:)?'
+    r'[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\Z'
+)
+_DATASET_RE = re.compile(r'^[A-Za-z0-9_]+\Z')
+_DATE_SHARD_RE = re.compile(r'^20\d{6}\Z')
+_TABLE_ID_RE = re.compile(r'^(ga_[A-Za-z0-9_]+)_(20\d{6})\Z')
+_ALLOWED_TABLE_NAMES = frozenset({
+    'ga_sessions',
+    'ga_sessions_intraday',
+    'ga_sessions_intra',
+    'ga_sessions_realtime',
+})
+_ALLOWED_FLAT_TABLE_TYPES = frozenset({
+    'flat',
+    'ga_flat_sessions',
+    'ga_flat_hits',
+    'ga_flat_products',
+    'ga_flat_promotions',
+    'ga_flat_experiments',
+})
+
+
+def _validate_gcp_project(gcp_project):
+    if (
+        not isinstance(gcp_project, str)
+        or '..' in gcp_project
+        or not _GCP_PROJECT_RE.fullmatch(gcp_project)
+    ):
+        raise ValueError(f'Invalid GCP project identifier: {gcp_project!r}')
+    return gcp_project
+
+
+def _validate_dataset(dataset):
+    if not isinstance(dataset, str) or not _DATASET_RE.fullmatch(dataset):
+        raise ValueError(f'Invalid BigQuery dataset identifier: {dataset!r}')
+    return dataset
+
+
+def _validate_table_name(table_name):
+    if not isinstance(table_name, str) or table_name not in _ALLOWED_TABLE_NAMES:
+        raise ValueError(f'Invalid BigQuery table name: {table_name!r}')
+    return table_name
+
+
+def _validate_date_shard(date_shard):
+    if not isinstance(date_shard, str) or not _DATE_SHARD_RE.fullmatch(date_shard):
+        raise ValueError(f'Invalid BigQuery date shard: {date_shard!r}')
+    return date_shard
+
+
+def _validate_table_type(table_type):
+    if not isinstance(table_type, str) or table_type not in _ALLOWED_FLAT_TABLE_TYPES:
+        raise ValueError(f'Invalid destination table type: {table_type!r}')
+    return table_type
+
+
+def _validate_bq_identifiers(gcp_project, dataset, table_name, date_shard):
+    _validate_gcp_project(gcp_project)
+    _validate_dataset(dataset)
+    _validate_table_name(table_name)
+    _validate_date_shard(date_shard)
 
 
 class InputValidator(object):
-    def __init__(self,event):
-        try:
-            message_payload = json.loads(base64.b64decode(event['data']).decode('utf-8'))
-            bq_destination_table = message_payload['protoPayload']['serviceData']['jobCompletedEvent']['job']['jobConfiguration']['load']['destinationTable']
-            self.gcp_project = bq_destination_table['projectId']
-            self.dataset = bq_destination_table['datasetId']
-            self.table_date_shard = re.search('_(20\d\d\d\d\d\d)$', bq_destination_table['tableId']).group(1)
-            self.table_name = re.search('(ga_.*)_20\d\d\d\d\d\d$', bq_destination_table['tableId']).group(1)
-        except AttributeError:
-            print(f'invalid message: {message_payload}')
+    def __init__(self, event):
+        message_payload = json.loads(base64.b64decode(event['data']).decode('utf-8'))
+        bq_destination_table = message_payload['protoPayload']['serviceData']['jobCompletedEvent']['job']['jobConfiguration']['load']['destinationTable']
+        gcp_project = bq_destination_table['projectId']
+        dataset = bq_destination_table['datasetId']
+        table_id = bq_destination_table['tableId']
+        if not isinstance(table_id, str):
+            raise ValueError(f'Invalid BigQuery tableId: {table_id!r}')
+        table_match = _TABLE_ID_RE.fullmatch(table_id)
+        if not table_match:
+            raise ValueError(f'Invalid BigQuery tableId: {table_id!r}')
+        table_name = table_match.group(1)
+        table_date_shard = table_match.group(2)
+
+        _validate_bq_identifiers(gcp_project, dataset, table_name, table_date_shard)
+
+        self.gcp_project = gcp_project
+        self.dataset = dataset
+        self.table_date_shard = table_date_shard
+        self.table_name = table_name
+
+        self.config = {}
         try:
             storage_client = storage.Client()
             bucket = storage_client.bucket(os.environ["config_bucket_name"])
             blob = bucket.blob(os.environ["config_filename"])
-            downloaded_file = os.path.join(tempfile.gettempdir(), "tmp.json")
-            blob.download_to_filename(downloaded_file)
-            with open(downloaded_file, "r") as config_json:
-                self.config = json.load(config_json)
+            self.config = json.loads(blob.download_as_text())
         except Exception as e:
             print(f'flattener configuration error: {e}')
 
@@ -38,7 +110,8 @@ class InputValidator(object):
 
 
 class GaExportedNestedDataStorage(object):
-    def __init__(self, gcp_project, dataset, table_name,date_shard, type='DAILY'):
+    def __init__(self, gcp_project, dataset, table_name, date_shard, type='DAILY'):
+        _validate_bq_identifiers(gcp_project, dataset, table_name, date_shard)
         self.gcp_project = gcp_project
         self.dataset = dataset
         self.date_shard = date_shard
@@ -406,6 +479,15 @@ class GaExportedNestedDataStorage(object):
     def get_unnest_alias(self, key):
         return self.alias[key]
 
+    def _get_source_table_ref(self):
+        _validate_bq_identifiers(self.gcp_project, self.dataset, self.table_name, self.date_shard)
+        return "`{p}.{ds}.{t}_{d}`".format(
+            p=self.gcp_project,
+            ds=self.dataset,
+            t=self.table_name,
+            d=self.date_shard,
+        )
+
     def get_session_query(self):
         qry = "select "
         qry += 'CONCAT(%s, ".", CAST(%s as STRING), ".", CAST(%s as STRING)) as session_id' % (self.session_fields[0],
@@ -416,7 +498,7 @@ class GaExportedNestedDataStorage(object):
         qry += ', CONCAT("{",( SELECT STRING_AGG(CONCAT(\'"\',CAST(cd.index AS STRING),\'"\',":",\'"\',' \
                'cd.value,\'"\')) FROM UNNEST(customDimensions) as cd WHERE NOT cd.value=""),' \
                '"}") session_custom_dimensions '
-        qry += " from `{p}.{ds}.{t}_{d}`".format(p=self.gcp_project,ds=self.dataset,t=self.table_name,d=self.date_shard)
+        qry += " from {source_table}".format(source_table=self._get_source_table_ref())
         return qry
 
     def get_hit_query(self, custom_vars=False):
@@ -467,8 +549,7 @@ class GaExportedNestedDataStorage(object):
         qry += ' , CONCAT("{",( SELECT STRING_AGG(CONCAT(\'"\',CAST(cm.index AS STRING),\'"\',":",\'"\',' \
                'CAST(cm.value AS STRING),\'"\')) FROM  UNNEST(%s.customMetrics) as cm),"}") hit_custom_metrics' % \
                self.alias["hits"]
-        qry += " from `{p}.{ds}.{t}_{d}`".format(p=self.gcp_project, ds=self.dataset, t=self.table_name,
-                                                 d=self.date_shard)
+        qry += " from {source_table}".format(source_table=self._get_source_table_ref())
         qry += ",unnest(hits) as %s" % self.alias["hits"]
 
         return qry
@@ -492,8 +573,7 @@ class GaExportedNestedDataStorage(object):
         qry += ' , CONCAT("{",( SELECT STRING_AGG(CONCAT(\'"\',CAST(cm.index AS STRING),\'"\',":",\'"\',' \
                'CAST(cm.value AS STRING),\'"\')) FROM  UNNEST(%s.customMetrics) as cm),"}") hit_custom_metrics' % \
                self.alias["product"]
-        qry += " from `{p}.{ds}.{t}_{d}`".format(p=self.gcp_project, ds=self.dataset, t=self.table_name,
-                                                 d=self.date_shard)
+        qry += " from {source_table}".format(source_table=self._get_source_table_ref())
         qry += ",unnest(hits) as %s" % self.alias["hits"]
         qry += ",unnest(%s.product) as %s" % (self.alias['hits'], self.alias["product"])
         return qry
@@ -509,8 +589,7 @@ class GaExportedNestedDataStorage(object):
                   self.hit_fields[0].replace("hits", self.alias["hits"]))
         for f in self.hit_promotion_fields:
             qry += ",%s as %s" % (f.replace("hits.promotion", self.alias["promotion"]), f.replace(".", "_"))
-        qry += " from `{p}.{ds}.{t}_{d}`".format(p=self.gcp_project, ds=self.dataset, t=self.table_name,
-                                                 d=self.date_shard)
+        qry += " from {source_table}".format(source_table=self._get_source_table_ref())
         qry += ",unnest(hits) as %s" % self.alias["hits"]
         qry += ",unnest(%s.promotion) as %s" % (self.alias['hits'], self.alias["promotion"])
         return qry
@@ -526,8 +605,7 @@ class GaExportedNestedDataStorage(object):
                   self.hit_fields[0].replace("hits", self.alias["hits"]))
         for f in self.hit_experiment_fields:
             qry += ",%s as %s" % (f.replace("hits.experiment", self.alias["experiment"]), f.replace(".", "_"))
-        qry += " from `{p}.{ds}.{t}_{d}`".format(p=self.gcp_project, ds=self.dataset, t=self.table_name,
-                                                 d=self.date_shard)
+        qry += " from {source_table}".format(source_table=self._get_source_table_ref())
         qry += ",unnest(hits) as %s" % self.alias["hits"]
         qry += ",unnest(%s.experiment) as %s" % (self.alias['hits'], self.alias["experiment"])
         return qry
@@ -550,9 +628,11 @@ class GaExportedNestedDataStorage(object):
         return r[:127]
 
     def run_query_job(self, query, table_type='flat'):
+        _validate_bq_identifiers(self.gcp_project, self.dataset, self.table_name, self.date_shard)
+        _validate_table_type(table_type)
         client = bigquery.Client()
         table_name = "{p}.{ds}.{t}_{d}"\
-            .format(p=self.gcp_project, ds=self.dataset,t=table_type, d=self.date_shard)
+            .format(p=self.gcp_project, ds=self.dataset, t=table_type, d=self.date_shard)
         table_id = bigquery.Table(table_name)
         query_job_config = bigquery.QueryJobConfig(
             destination=table_id
